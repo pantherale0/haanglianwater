@@ -19,7 +19,7 @@ from homeassistant.const import (
 from pyanglianwater import SmartMeter
 
 from .const import DOMAIN
-from .coordinator import AnglianWaterDataUpdateCoordinator
+from .coordinator import AnglianWaterUpdateCoordinator
 from .entity import AnglianWaterEntity
 
 
@@ -43,15 +43,6 @@ ENTITY_DESCRIPTIONS: dict[str, AnglianWaterSensorEntityDescription] = {
         value_fn=lambda entity: entity.get_yesterday_consumption,
         state_class=SensorStateClass.TOTAL
     ),
-    "anglian_water_previous_cost": AnglianWaterSensorEntityDescription(
-        key="anglian_water_previous_cost",
-        name_fn=lambda entity: f"{entity.serial_number} Yesterday Cost",
-        icon="mdi:cash",
-        native_unit_of_measurement="GBP",
-        device_class=SensorDeviceClass.MONETARY,
-        value_fn=lambda entity: entity.get_yesterday_cost,
-        state_class=SensorStateClass.TOTAL
-    ),
     "anglian_water_latest_reading": AnglianWaterSensorEntityDescription(
         key="anglian_water_latest_reading",
         name_fn=lambda entity: f"{entity.serial_number} Latest Reading",
@@ -61,21 +52,12 @@ ENTITY_DESCRIPTIONS: dict[str, AnglianWaterSensorEntityDescription] = {
         value_fn=lambda entity: entity.latest_read,
         state_class=SensorStateClass.TOTAL_INCREASING
     ),
-    "anglian_water_latest_cost": AnglianWaterSensorEntityDescription(
-        key="anglian_water_latest_cost",
-        name_fn=lambda entity: f"{entity.serial_number} Latest Cost",
-        icon="mdi:cash",
-        native_unit_of_measurement="GBP",
-        device_class=SensorDeviceClass.MONETARY,
-        value_fn=lambda entity: entity.latest_read * entity.tariff_rate,
-        state_class=SensorStateClass.TOTAL
-    ),
 }
 
 
 async def async_setup_entry(hass, entry, async_add_devices):
     """Set up the sensor platform."""
-    coordinator: AnglianWaterDataUpdateCoordinator = hass.data[DOMAIN][entry.entry_id]
+    coordinator: AnglianWaterUpdateCoordinator = hass.data[DOMAIN][entry.entry_id]
     for meter in coordinator.client.meters.values():
         async_add_devices(
             GenericSensor(
@@ -86,20 +68,13 @@ async def async_setup_entry(hass, entry, async_add_devices):
             for entity_description in ENTITY_DESCRIPTIONS.values()
         )
 
-    # platform = entity_platform.async_get_current_platform()
-    # platform.async_register_entity_service(
-    #     "migrate_statistics",
-    #     {},
-    #     "migrate_statistics",
-    # )
-
 
 class GenericSensor(AnglianWaterEntity, SensorEntity):
     """anglian_water Sensor class."""
 
     def __init__(
         self,
-        coordinator: AnglianWaterDataUpdateCoordinator,
+        coordinator: AnglianWaterUpdateCoordinator,
         entity_description: AnglianWaterSensorEntityDescription,
         meter: SmartMeter
     ) -> None:

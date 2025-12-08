@@ -46,11 +46,13 @@ class AnglianWaterEntity(CoordinatorEntity[AnglianWaterUpdateCoordinator]):
     async def async_added_to_hass(self):
         """Functions to run once added to HASS."""
         self.coordinator.api.register_callback(self.schedule_update_ha_state)
-        # await self._maybe_migrate_statistics()
+        await self._maybe_migrate_statistics()
         return await super().async_added_to_hass()
 
     async def _maybe_migrate_statistics(self):
         """Migrate statistics from internal to external."""
+        if "migrated_statistics" in self.coordinator.config_entry.data:
+            return
         start = datetime.now() - timedelta(days=365*10)
         end = datetime.now()
         legacy_stat_id = f"{DOMAIN}:anglian_water_previous_consumption".lower()

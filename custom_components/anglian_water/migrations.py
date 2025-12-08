@@ -119,3 +119,10 @@ async def migrate_statistics(hass: HomeAssistant, entity_id: str, meter_serial: 
             len(stats[entity_id]),
             entity_id
         )
+        hass.config_entries.async_update_entry(
+            coordinator.config_entry,
+            data={
+                **coordinator.config_entry.data,
+                "migrated_statistics": True
+            }
+        )

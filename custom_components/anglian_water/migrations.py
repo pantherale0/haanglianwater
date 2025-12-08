@@ -107,13 +107,13 @@ async def migrate_statistics(hass: HomeAssistant, entity_id: str, meter_serial: 
                 ) for stat in stats[entity_id]
             ]
         )
-        # get_instance(hass).async_clear_statistics(
-        #     [entity_id]
-        # )
-        # if migrate_legacy:
-        #     get_instance(hass).async_clear_statistics(
-        #         [legacy_stat_id]
-        #     )
+        get_instance(hass).async_clear_statistics(
+            [entity_id]
+        )
+        if migrate_legacy:
+            get_instance(hass).async_clear_statistics(
+                [legacy_stat_id]
+            )
         _LOGGER.info(
             "Migrated %d statistics for entity %s",
             len(stats[entity_id]),

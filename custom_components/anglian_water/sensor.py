@@ -57,11 +57,10 @@ ENTITY_DESCRIPTIONS: dict[str, AnglianWaterSensorEntityDescription] = {
 
 async def async_setup_entry(hass, entry, async_add_devices):
     """Set up the sensor platform."""
-    coordinator: AnglianWaterUpdateCoordinator = hass.data[DOMAIN][entry.entry_id]
-    for meter in coordinator.client.meters.values():
+    for meter in entry.runtime_data.api.meters.values():
         async_add_devices(
             GenericSensor(
-                coordinator=coordinator,
+                coordinator=entry.runtime_data,
                 entity_description=entity_description,
                 meter=meter
             )

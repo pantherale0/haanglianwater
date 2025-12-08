@@ -21,7 +21,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryAuthFailed, ConfigEntryError
 from homeassistant.helpers.aiohttp_client import async_create_clientsession
 
-from .const import CONF_ACCOUNT_NUMBER, DOMAIN
+from .const import CONF_ACCOUNT_NUMBER, CONF_ACCOUNT_ID, DOMAIN
 from .coordinator import AnglianWaterConfigEntry, AnglianWaterUpdateCoordinator
 
 _PLATFORMS: list[Platform] = [Platform.SENSOR]
@@ -82,7 +82,33 @@ async def async_reload_entry(hass: HomeAssistant, entry: AnglianWaterConfigEntry
 
 async def async_migrate_entry(hass: HomeAssistant, entry: AnglianWaterConfigEntry) -> bool:
     """Migrate config entry."""
-    new_data = entry.data.copy()
+    if entry.version == 1:
+        return True
+
+    if entry.version > 1 and CONF_ACCOUNT_ID in entry.data:
+        # Migrate to core integration.
+        new_data = entry.data.copy()
+        new_data[CONF_ACCOUNT_NUMBER] = entry.data[CONF_ACCOUNT_ID]
+        del new_data[CONF_ACCOUNT_ID]
+    else:
+        new_data = entry.data.copy()
+        # Setup an instance of MSOB2CAuth to fetch account number.
+        auth = MSOB2CAuth(
+            username=entry.data[CONF_USERNAME],
+            password=entry.data[CONF_PASSWORD],
+            session=async_create_clientsession(
+                hass,
+                cookie_jar=CookieJar(quote_cookie=False),
+            ),
+            refresh_token=entry.data[CONF_ACCESS_TOKEN],
+        )
+        await auth.send_refresh_request()
+        new_data[CONF_ACCOUNT_NUMBER] = auth.account_number
+        new_data[CONF_ACCESS_TOKEN] = auth.refresh_token
+
+    # Safely remove deprecated options, if they exist.
+    new_data.pop("tariff", None)
+    new_data.pop("area", None)
     hass.config_entries.async_update_entry(
         entry, data=new_data, version=1
     )

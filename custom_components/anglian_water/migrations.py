@@ -47,24 +47,40 @@ async def migrate_statistics(hass: HomeAssistant, entity_id: str, meter_serial: 
         unit_class=VolumeConverter.UNIT_CLASS,
         unit_of_measurement=UnitOfVolume.CUBIC_METERS
     )
-    stats = await get_instance(hass).async_add_executor_job(
-        statistics_during_period,
-        hass,
-        start,
-        end,
-        {
-            entity_id
-        },
-        "hour",
-        None,
-        {"sum", "state"}
-    )
+    # stats = await get_instance(hass).async_add_executor_job(
+    #     statistics_during_period,
+    #     hass,
+    #     start,
+    #     end,
+    #     {
+    #         entity_id
+    #     },
+    #     "hour",
+    #     None,
+    #     {"sum", "state"}
+    # )
+    migration_stats = []
     # validate all deprecated stats
-    if entity_id in stats:
-        for stat in stats[entity_id]:
-            if cast(float, stat["state"]) > cast(float, stat["sum"]):
-                _LOGGER.debug("Statistic %s is invalid.", stat)
-                stat["state"] = max(0, cast(float, stat["state"]) / 1000)
+    # if entity_id in stats:
+    #     previous_state = None
+    #     for stat in stats[entity_id]:
+    #         if not previous_state:
+    #             previous_state = cast(float, stat["state"])
+    #             continue
+    #         new_state = cast(float, stat["state"]) - previous_state
+    #         start = dt_util.utc_from_timestamp(stat["start"])
+    #         if start.minute != 0 or start.second != 0:
+    #             _LOGGER.debug("Deprecated statistic %s is invalid.", stat)
+    #             start = start.replace(minute=0, second=0)
+    #             stat["start"] = dt_util.as_timestamp(start)
+    #             _LOGGER.debug("Fixed stat %s", stat)
+    #         migration_stats.append({
+    #             "start": stat["start"],
+    #             "end": stat["end"],
+    #             "state": new_state,
+    #             "sum": stat["state"]
+    #         })
+    #         previous_state = cast(float, stat["state"])
 
     # Now test for legacy stats (CONFIG ENTRY VERSION < 2)
     legacy_stat_id = f"{DOMAIN}:anglian_water_previous_consumption".lower()
@@ -84,17 +100,15 @@ async def migrate_statistics(hass: HomeAssistant, entity_id: str, meter_serial: 
         # Update all legacy stats and fix consumption
         for stat in legacy_stats[legacy_stat_id]:
             stat["state"] = max(0, cast(float, stat["state"]) / 1000)
-        stats.setdefault(entity_id, [])
-        stats[entity_id].extend(legacy_stats[legacy_stat_id])
-    if len(stats) > 0:
-        # Scan all stats and validate they start at the top of the hour
-        for stat in stats[entity_id]:
             start = dt_util.utc_from_timestamp(stat["start"])
             if start.minute != 0 or start.second != 0:
                 _LOGGER.debug("Legacy statistic %s is invalid.", stat)
                 start = start.replace(minute=0, second=0)
                 stat["start"] = dt_util.as_timestamp(start)
                 _LOGGER.debug("Fixed stat %s", stat)
+        migration_stats.extend(legacy_stats[legacy_stat_id])
+    if len(migration_stats) > 0:
+        # Scan all stats and validate they start at the top of the hour
         async_add_external_statistics(
             hass,
             metadata=metadata,
@@ -104,25 +118,25 @@ async def migrate_statistics(hass: HomeAssistant, entity_id: str, meter_serial: 
                     end=dt_util.utc_from_timestamp(stat["end"]),
                     state=cast(float, stat["state"]),
                     sum=cast(float, stat["sum"])
-                ) for stat in stats[entity_id]
+                ) for stat in migration_stats
             ]
         )
-        get_instance(hass).async_clear_statistics(
-            [entity_id]
-        )
+        # get_instance(hass).async_clear_statistics(
+        #     [entity_id]
+        # )
         if migrate_legacy:
             get_instance(hass).async_clear_statistics(
                 [legacy_stat_id]
             )
         _LOGGER.info(
             "Migrated %d statistics for entity %s",
-            len(stats[entity_id]),
+            len(migration_stats),
             entity_id
         )
-        hass.config_entries.async_update_entry(
-            coordinator.config_entry,
-            data={
-                **coordinator.config_entry.data,
-                "migrated_statistics": True
-            }
-        )
+        # hass.config_entries.async_update_entry(
+        #     coordinator.config_entry,
+        #     data={
+        #         **coordinator.config_entry.data,
+        #         "migrated_statistics": True
+        #     }
+        # )

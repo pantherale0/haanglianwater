@@ -5,13 +5,15 @@ import voluptuous as vol
 from homeassistant import data_entry_flow
 from homeassistant.components.repairs import RepairsFlow
 from homeassistant.core import HomeAssistant
-from homeassistant.helpers import device_registry as dr, entity_registry as er
+from homeassistant.helpers import device_registry as dr, entity_registry as er, issue_registry as ir
 from homeassistant.helpers.selector import (
     SelectSelector,
     SelectSelectorConfig,
     SelectSelectorMode,
     SelectOptionDict
 )
+
+from .const import DOMAIN
 
 from .coordinator import AnglianWaterConfigEntry
 from .migrations import migrate_statistics
@@ -50,6 +52,11 @@ class LegacyStatisticsFoundRepairFlow(RepairsFlow):
                         self.entry.runtime_data,
                         migrate_legacy=True
                     )
+            ir.async_delete_issue(
+                self.hass,
+                DOMAIN,
+                "legacy_statistics_found"
+            )
             return self.async_abort(reason="done")
 
         # Get the devices from the config entry.

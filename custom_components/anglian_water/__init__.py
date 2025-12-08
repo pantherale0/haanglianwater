@@ -1,153 +1,115 @@
-"""Custom integration to integration Anglian Water into Home Assistant.
-
-This integration is not endoursed or supported by Anglian Water.
-"""
+"""The Anglian Water integration."""
 
 from __future__ import annotations
 
-import logging
-
 from aiohttp import CookieJar
-from homeassistant.config_entries import ConfigEntry
-from homeassistant.const import CONF_PASSWORD, CONF_USERNAME, CONF_ACCESS_TOKEN, Platform
-from homeassistant.core import (
-    HomeAssistant,
-    ServiceCall,
-    ServiceResponse,
-    SupportsResponse,
-)
-from homeassistant.exceptions import ConfigEntryNotReady, ConfigEntryAuthFailed
-from homeassistant.helpers.aiohttp_client import async_create_clientsession
-from homeassistant.helpers import issue_registry as ir
 from pyanglianwater import AnglianWater
 from pyanglianwater.auth import MSOB2CAuth
-from pyanglianwater.exceptions import ServiceUnavailableError, SmartMeterUnavailableError, ExpiredAccessTokenError
-
-
-from .const import (
-    DOMAIN,
-    CONF_AREA,
-    CONF_ACCOUNT_ID,
-    CONF_CUSTOM_RATE,
-    CONF_VERSION
+from pyanglianwater.exceptions import (
+    ExpiredAccessTokenError,
+    SelfAssertedError,
+    SmartMeterUnavailableError,
 )
-from .coordinator import AnglianWaterDataUpdateCoordinator
 
-PLATFORMS: list[Platform] = [
-    Platform.SENSOR,
-]
+from homeassistant.const import (
+    CONF_ACCESS_TOKEN,
+    CONF_PASSWORD,
+    CONF_USERNAME,
+    Platform,
+)
+from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import ConfigEntryAuthFailed, ConfigEntryError
+from homeassistant.helpers.aiohttp_client import async_create_clientsession
 
-_LOGGER = logging.getLogger(__name__)
+from .const import CONF_ACCOUNT_NUMBER, CONF_ACCOUNT_ID, DOMAIN
+from .coordinator import AnglianWaterConfigEntry, AnglianWaterUpdateCoordinator
+
+_PLATFORMS: list[Platform] = [Platform.SENSOR]
 
 
-async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
-    """Set up this integration using UI."""
-    if entry.version == CONF_VERSION:
-        ir.async_delete_issue(hass, DOMAIN, "manual_migration")
-    if entry.version < CONF_VERSION:
-        return False
+async def async_setup_entry(
+    hass: HomeAssistant, entry: AnglianWaterConfigEntry
+) -> bool:
+    """Set up Anglian Water from a config entry."""
+    auth = MSOB2CAuth(
+        username=entry.data[CONF_USERNAME],
+        password=entry.data[CONF_PASSWORD],
+        session=async_create_clientsession(
+            hass,
+            cookie_jar=CookieJar(quote_cookie=False),
+        ),
+        refresh_token=entry.data[CONF_ACCESS_TOKEN],
+        account_number=entry.data[CONF_ACCOUNT_NUMBER],
+    )
     try:
-        _api = MSOB2CAuth(
-            username=entry.data[CONF_USERNAME],
-            password=entry.data[CONF_PASSWORD],
-            refresh_token=entry.data.get(CONF_ACCESS_TOKEN, None),
-            session=async_create_clientsession(
-                hass,
-                cookie_jar=CookieJar(quote_cookie=False)),
-            account_number=entry.data.get(CONF_ACCOUNT_ID, None),
-        )
-        await _api.send_login_request()
-        _aw = await AnglianWater.create_from_authenticator(
-            authenticator=_api,
-            area=entry.data.get(CONF_AREA, None),
-            custom_rate=entry.data.get(CONF_CUSTOM_RATE, None)
-        )
-        hass.data.setdefault(DOMAIN, {})
-        hass.data[DOMAIN][entry.entry_id] = coordinator = (
-            AnglianWaterDataUpdateCoordinator(hass=hass, client=_aw)
-        )
-        hass.config_entries.async_update_entry(
-            entry,
-            data={
-                **entry.data,
-                CONF_ACCESS_TOKEN: _api.refresh_token
-            }
-        )
-        await coordinator.async_config_entry_first_refresh()
+        await auth.send_refresh_request()
+    except (ExpiredAccessTokenError, SelfAssertedError) as err:
+        raise ConfigEntryAuthFailed from err
 
-        await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
-        entry.async_on_unload(entry.add_update_listener(async_reload_entry))
+    _aw = AnglianWater(authenticator=auth)
 
-        # load service to request data for a specific time frame
-        async def get_readings(call: ServiceCall) -> ServiceResponse:
-            """Handle a request to get readings."""
-            await _aw.get_usages()
-            return {
-                k: v.to_dict() for k, v in _aw.meters.items()
-            }
+    try:
+        await _aw.validate_smart_meter()
+    except SmartMeterUnavailableError as err:
+        raise ConfigEntryError(
+            translation_domain=DOMAIN, translation_key="smart_meter_unavailable"
+        ) from err
 
-        hass.services.async_register(
-            domain=DOMAIN,
-            service="get_readings",
-            service_func=get_readings,
-            supports_response=SupportsResponse.ONLY
-        )
-        ir.async_delete_issue(hass, DOMAIN, "maintenance")
-        ir.async_delete_issue(hass, DOMAIN, "smart_meter_unavailable")
-        return True
-    except ServiceUnavailableError as exception:
-        ir.async_create_issue(
-            hass,
-            DOMAIN,
-            "maintenance",
-            is_fixable=False,
-            is_persistent=False,
-            severity=ir.IssueSeverity.WARNING,
-            translation_key="maintenance",
-        )
-        raise ConfigEntryNotReady(
-            exception, translation_domain=DOMAIN, translation_key="maintenance"
-        ) from exception
-    except SmartMeterUnavailableError:
-        ir.async_create_issue(
-            hass,
-            DOMAIN,
-            "smart_meter_unavailable",
-            is_fixable=False,
-            is_persistent=True,
-            severity=ir.IssueSeverity.ERROR,
-            translation_key="smart_meter_unavailable",
-        )
-        return True
-    except ExpiredAccessTokenError as exc:
-        raise ConfigEntryAuthFailed from exc
+    hass.config_entries.async_update_entry(
+        entry, data={**entry.data, CONF_ACCESS_TOKEN: auth.refresh_token}
+    )
+    entry.runtime_data = coordinator = AnglianWaterUpdateCoordinator(
+        hass=hass, api=_aw, config_entry=entry
+    )
 
-async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
-    """Handle removal of an entry."""
-    if unloaded := await hass.config_entries.async_unload_platforms(entry, PLATFORMS):
-        hass.data[DOMAIN].pop(entry.entry_id)
-    return unloaded
+    await coordinator.async_config_entry_first_refresh()
+    await hass.config_entries.async_forward_entry_setups(entry, _PLATFORMS)
+    return True
 
 
-async def async_reload_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
+async def async_unload_entry(
+    hass: HomeAssistant, entry: AnglianWaterConfigEntry
+) -> bool:
+    """Unload a config entry."""
+    return await hass.config_entries.async_unload_platforms(entry, _PLATFORMS)
+
+
+async def async_reload_entry(hass: HomeAssistant, entry: AnglianWaterConfigEntry) -> None:
     """Reload config entry."""
     await async_unload_entry(hass, entry)
     await async_setup_entry(hass, entry)
 
 
-async def async_migrate_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
+async def async_migrate_entry(hass: HomeAssistant, entry: AnglianWaterConfigEntry) -> bool:
     """Migrate config entry."""
-    _LOGGER.debug("Migrating configuration from version %s",
-                  entry.version)
-    new_data = entry.data.copy()
-    if entry.options:
-        new_data.update(entry.options)
-    if entry.version > CONF_VERSION:
-        _LOGGER.debug("Migration not needed")
+    if entry.version == 1:
         return True
-    if entry.version == 3:
-        hass.config_entries.async_update_entry(
-            entry, data=new_data, version=CONF_VERSION
+
+    if entry.version > 1 and CONF_ACCOUNT_ID in entry.data:
+        # Migrate to core integration.
+        new_data = entry.data.copy()
+        new_data[CONF_ACCOUNT_NUMBER] = entry.data[CONF_ACCOUNT_ID]
+        del new_data[CONF_ACCOUNT_ID]
+    else:
+        new_data = entry.data.copy()
+        # Setup an instance of MSOB2CAuth to fetch account number.
+        auth = MSOB2CAuth(
+            username=entry.data[CONF_USERNAME],
+            password=entry.data[CONF_PASSWORD],
+            session=async_create_clientsession(
+                hass,
+                cookie_jar=CookieJar(quote_cookie=False),
+            ),
+            refresh_token=entry.data[CONF_ACCESS_TOKEN],
         )
-        return True
-    return False
+        await auth.send_refresh_request()
+        new_data[CONF_ACCOUNT_NUMBER] = auth.account_number
+        new_data[CONF_ACCESS_TOKEN] = auth.refresh_token
+
+    # Safely remove deprecated options, if they exist.
+    new_data.pop("tariff", None)
+    new_data.pop("area", None)
+    hass.config_entries.async_update_entry(
+        entry, data=new_data, version=1
+    )
+    return True

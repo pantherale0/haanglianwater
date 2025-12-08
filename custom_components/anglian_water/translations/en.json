@@ -65,6 +65,24 @@
         "maintenance": {
             "description": "The Anglian Water integration is currently unavailable due to service maintenance.",
             "title": "Anglian Water App Maintenance"
+        },
+        "legacy_statistics_found": {
+            "description": "Legacy statistics from an older version of the Anglian Water integration were found. These statistics can be migrated to the new format for Home Assistant core if you wish.\n\nLegacy ID: {statistic_id}\nCount: {stats_count}\n\nWould you like to migrate these statistics now?",
+            "title": "Legacy Statistics Found",
+            "fix_flow": {
+                "step": {
+                    "confirm": {
+                        "description": "Select a new device to migrate the legacy statistics to.",
+                        "title": "Migrate Legacy Statistics",
+                        "data": {
+                            "device_id": "Anglian Water Smart Meter"
+                        },
+                        "data_description": {
+                            "device_id": "Select the device to migrate the legacy statistics to."
+                        }
+                    }
+                }
+            }
         }
     }
 }
